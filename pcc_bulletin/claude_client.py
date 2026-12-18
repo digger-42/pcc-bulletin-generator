@@ -1,6 +1,6 @@
 import anthropic
 
-from .prompts import SYSTEM_PROMPT
+from .prompts import DATE_REVIEW_PROMPT, SYSTEM_PROMPT
 
 _NOTES_PREAMBLE = (
     "\n\nSERMON NOTES SUPPLEMENT (use to enrich the opening paragraph):\n"
@@ -8,6 +8,11 @@ _NOTES_PREAMBLE = (
     "Use them to name the speaker, identify the scripture passages to read, and describe "
     "the theme in a way that prepares and invites the reader. "
     "Weave this into the first paragraph naturally.\n\n"
+)
+
+_DATES_PREAMBLE = (
+    "\n\nDATE REFERENCE (worked out from a calendar, so it is always right):\n"
+    "Copy day names from this list. Never work out a day of the week yourself.\n\n"
 )
 
 # The SDK retries connection errors, 408/409/429 and 5xx responses with backoff.
@@ -39,26 +44,54 @@ def generate_email(
     api_key: str,
     sermon_notes: str = "",
     model: str = "claude-sonnet-4-6",
+    date_reference: str = "",
 ) -> str:
     """
     Call Claude to produce the bulletin email text.
 
+    *date_reference* lists the bulletin's dates with their real day names, so
+    Claude copies day names rather than working them out.
+
     Raises ClaudeAPIError if the call fails (after retries) or the response is
     empty, truncated, refused, or otherwise unusable.
     """
+    user_content = f"Here is the bulletin text:\n\n{bulletin_text}"
     if sermon_notes:
-        user_content = (
-            f"Here is the bulletin text:\n\n{bulletin_text}{_NOTES_PREAMBLE}{sermon_notes}"
-        )
-    else:
-        user_content = f"Here is the bulletin text:\n\n{bulletin_text}"
+        user_content += f"{_NOTES_PREAMBLE}{sermon_notes}"
+    if date_reference:
+        user_content += f"{_DATES_PREAMBLE}{date_reference}"
+    return _ask(SYSTEM_PROMPT, user_content, api_key, model)
 
+
+def correct_dates(
+    email_text: str,
+    bulletin_text: str,
+    problems: list[str],
+    date_reference: str,
+    api_key: str,
+    model: str = "claude-sonnet-4-6",
+) -> str:
+    """
+    Ask Claude to fix dates in the draft that don't appear in the bulletin.
+    Returns the corrected draft. Raises ClaudeAPIError like generate_email.
+    """
+    listed = "\n".join(f"- {p}" for p in problems)
+    user_content = (
+        f"BULLETIN TEXT:\n\n{bulletin_text}\n\n"
+        f"DATE REFERENCE:\n{date_reference}\n\n"
+        f"These dates in the draft were not found anywhere in the bulletin:\n{listed}\n\n"
+        f"DRAFT EMAIL:\n\n{email_text}"
+    )
+    return _ask(DATE_REVIEW_PROMPT, user_content, api_key, model)
+
+
+def _ask(system: str, user_content: str, api_key: str, model: str) -> str:
     try:
         client = anthropic.Anthropic(api_key=api_key, max_retries=MAX_RETRIES)
         message = client.messages.create(
             model=model,
             max_tokens=1500,
-            system=SYSTEM_PROMPT,
+            system=system,
             messages=[{"role": "user", "content": user_content}],
         )
     except anthropic.AnthropicError as exc:
