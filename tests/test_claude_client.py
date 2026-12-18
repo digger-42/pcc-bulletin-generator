@@ -155,3 +155,29 @@ def test_joins_text_blocks_and_skips_others():
         MagicMock(type="text", text="world"),
     ]
     assert _run_with(message=_msg("end_turn", blocks)) == "Hello world"
+
+
+def test_date_reference_appended():
+    with patch("pcc_bulletin.claude_client.anthropic.Anthropic") as mock_cls:
+        mock_cls.return_value = _make_mock_client()
+        generate_email("Bulletin text", "key", date_reference="- Monday, December 21, 2026")
+
+    content = mock_cls.return_value.messages.create.call_args.kwargs["messages"][0]["content"]
+    assert "DATE REFERENCE" in content
+    assert content.endswith("- Monday, December 21, 2026")
+
+
+def test_correct_dates_uses_review_prompt():
+    from pcc_bulletin.claude_client import correct_dates
+    from pcc_bulletin.prompts import DATE_REVIEW_PROMPT
+
+    with patch("pcc_bulletin.claude_client.anthropic.Anthropic") as mock_cls:
+        mock_cls.return_value = _make_mock_client("Fixed draft")
+        out = correct_dates("Draft", "Bulletin", ["Jan 9"], "ref", "key", "claude-x")
+
+    assert out == "Fixed draft"
+    kw = mock_cls.return_value.messages.create.call_args.kwargs
+    assert kw["system"] == DATE_REVIEW_PROMPT
+    assert kw["model"] == "claude-x"
+    assert "- Jan 9" in kw["messages"][0]["content"]
+    assert "DRAFT EMAIL:\n\nDraft" in kw["messages"][0]["content"]

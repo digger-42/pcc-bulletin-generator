@@ -1,6 +1,6 @@
 from datetime import date
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 from pcc_bulletin.config import Config
 from pcc_bulletin.processor import (
@@ -110,7 +110,7 @@ def test_process_with_notes(mock_extract, mock_notes, mock_gen, mock_docx, tmp_p
 
     assert out == tmp_path / "Bulletin-10-18-2026-email.docx"
     assert out.read_bytes() == b"docx"
-    mock_gen.assert_called_once_with("bulletin text", "sk-test", "notes text", "claude-test")
+    mock_gen.assert_called_once_with("bulletin text", "sk-test", "notes text", "claude-test", ANY)
     # extract_text called twice: bulletin then notes
     assert mock_extract.call_count == 2
 
@@ -125,7 +125,7 @@ def test_process_without_notes(mock_extract, mock_notes, mock_gen, mock_docx, tm
 
     process_bulletin(pdf, _cfg(tmp_path))
 
-    mock_gen.assert_called_once_with("bulletin text", "sk-test", "", "claude-test")
+    mock_gen.assert_called_once_with("bulletin text", "sk-test", "", "claude-test", ANY)
     mock_extract.assert_called_once()  # only bulletin, not notes
 
 
@@ -142,7 +142,7 @@ def test_process_unrecognised_filename_skips_notes(
     process_bulletin(pdf, _cfg(tmp_path))
 
     mock_notes.assert_not_called()
-    mock_gen.assert_called_once_with("bulletin text", "sk-test", "", "claude-test")
+    mock_gen.assert_called_once_with("bulletin text", "sk-test", "", "claude-test", ANY)
 
 
 # ── Claude API failure ───────────────────────────────────────────────────────
@@ -183,3 +183,75 @@ def test_claude_failure_alerts_logs_and_reraises(
     assert "Model: claude-test" in body
     assert "Sermon notes included: no" in body
     assert "HTTP status: 529" in body
+
+
+# ── final date review ────────────────────────────────────────────────────────
+
+_BULLETIN = "December 20, 2026\nThe Longest Night December 21st at 7 pm\nPCC 101 Jan 10th"
+_DRAFT = (
+    "The **Longest Night** is Sunday, December 21 at 7 pm.\n"
+    "UPCOMING_TABLE\n"
+    "DATE_ROW: PCC 101 | Sat, Jan 10 @ 9:30 am\n"
+    "DATE_ROW: The Longest Night | Sun, Dec 21 @ 7:00 pm"
+)
+
+
+@patch("pcc_bulletin.processor.build_docx", return_value=b"docx")
+@patch("pcc_bulletin.processor.correct_dates")
+@patch("pcc_bulletin.processor.generate_email", return_value=_DRAFT)
+@patch("pcc_bulletin.processor.find_sermon_notes", return_value=None)
+@patch("pcc_bulletin.processor.extract_text", return_value=_BULLETIN)
+def test_day_names_fixed_before_docx_is_built(
+    mock_extract, mock_notes, mock_gen, mock_correct, mock_docx, tmp_path
+):
+    pdf = tmp_path / "Bulletin-12-20-2026.pdf"
+    pdf.touch()
+
+    process_bulletin(pdf, _cfg(tmp_path))
+
+    reference = mock_gen.call_args.args[4]
+    assert "Monday, December 21, 2026" in reference
+    assert "Sunday, January 10, 2027" in reference
+    mock_correct.assert_not_called()  # every date is in the bulletin
+    final = mock_docx.call_args.args[0]
+    assert final == (
+        "The **Longest Night** is Monday, December 21 at 7 pm.\n"
+        "UPCOMING_TABLE\n"
+        "DATE_ROW: The Longest Night | Mon, Dec 21 @ 7:00 pm\n"
+        "DATE_ROW: PCC 101 | Sun, Jan 10 @ 9:30 am"
+    )
+
+
+def test_review_sends_unmatched_dates_back_to_claude(tmp_path):
+    from pcc_bulletin.processor import review_dates
+
+    draft = "UPCOMING_TABLE\nDATE_ROW: PCC 101 | Sat, Jan 9 @ 9:30 am"
+    revised = "UPCOMING_TABLE\nDATE_ROW: PCC 101 | Sat, Jan 10 @ 9:30 am"
+    with patch("pcc_bulletin.processor.correct_dates", return_value=revised) as mock_correct:
+        out = review_dates(draft, _BULLETIN, date(2026, 12, 20), "ref", _cfg(tmp_path))
+
+    assert mock_correct.call_args.args[2] == ["Jan 9"]
+    assert out == "UPCOMING_TABLE\nDATE_ROW: PCC 101 | Sun, Jan 10 @ 9:30 am"
+
+
+def test_review_keeps_draft_if_revision_drops_table_rows(tmp_path, caplog):
+    from pcc_bulletin.processor import review_dates
+
+    draft = "UPCOMING_TABLE\nDATE_ROW: PCC 101 | Sat, Jan 9 @ 9:30 am"
+    with patch("pcc_bulletin.processor.correct_dates", return_value="UPCOMING_TABLE\n"):
+        out = review_dates(draft, _BULLETIN, date(2026, 12, 20), "ref", _cfg(tmp_path))
+
+    assert out == "UPCOMING_TABLE\nDATE_ROW: PCC 101 | Sat, Jan 9 @ 9:30 am"
+    assert "check it by hand: Jan 9" in caplog.text
+
+
+def test_review_survives_a_failed_review_call(tmp_path, caplog):
+    from pcc_bulletin.claude_client import ClaudeAPIError
+    from pcc_bulletin.processor import review_dates
+
+    draft = "Fun on Wed, Dec 22 and Fri, Dec 24."
+    with patch("pcc_bulletin.processor.correct_dates", side_effect=ClaudeAPIError("529")):
+        out = review_dates(draft, _BULLETIN, date(2026, 12, 20), "ref", _cfg(tmp_path))
+
+    assert out == "Fun on Tue, Dec 22 and Thu, Dec 24."
+    assert "Date review call failed" in caplog.text

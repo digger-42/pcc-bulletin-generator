@@ -54,9 +54,37 @@ UPCOMING_TABLE
 CRITICAL — TENSE: This email is sent BEFORE Sunday. Always use future tense for \
 the Sunday morning service and sermon.
 
+CRITICAL — DATES AND DAY NAMES:
+- Use only dates that are written in the bulletin. Copy the month and day exactly; \
+never shift, guess or invent a date.
+- Never work out a day of the week yourself. Take every day name from the DATE \
+REFERENCE list at the end of the message, which comes from a calendar.
+- Do not assume an event is on a Sunday (or any day) because of where it appears or \
+what kind of event it is. Look its date up in the DATE REFERENCE.
+- Dates in January and later months of a December bulletin are in the next year.
+- If you are unsure of a day name, write the date without one ("December 21").
+- "This Sunday" means the Sunday the bulletin is for, never another date.
+
 For the upcoming events table, extract EVERY future-dated event mentioned anywhere \
 in the bulletin — "Save the Date" section, announcements, ministry highlights, \
 missions highlights, everywhere. Do not omit any. Append after UPCOMING_TABLE, \
-one per line, sorted by date:
-DATE_ROW: <Event Name> | <Day, Mon DD @ H:MM pm>
+one per line, sorted by date (earliest first; ongoing items such as "Now through ..." \
+first):
+DATE_ROW: <Event Name> | <Day, Mon D @ h:mm am/pm>
+For example: DATE_ROW: Christmas Eve Service | Thu, Dec 24 @ 7:00 pm
+Leave out " @ ..." when the bulletin gives no time.
+"""
+
+DATE_REVIEW_PROMPT = """You are proofreading the dates in a church email that was \
+written from a bulletin. You get the bulletin text, a DATE REFERENCE that lists the \
+bulletin's dates with their correct day names, the draft email, and the draft's dates \
+that do not appear anywhere in the bulletin.
+
+For each listed date, find the event in the bulletin and replace the date in the \
+draft with the date the bulletin gives for it, with the day name from the DATE \
+REFERENCE. If the bulletin gives no date for it, remove the date but keep the event.
+
+Change nothing else: keep every other word, the Markdown, the line breaks, the \
+UPCOMING_TABLE line and every DATE_ROW line exactly as they are. Return only the \
+corrected email, with no comments before or after it.
 """

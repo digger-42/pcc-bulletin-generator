@@ -2,7 +2,7 @@
 
 Automatically generates a weekly email summary for Plainfield Christian Church from the bulletin PDF.
 
-**Pipeline:** Email received → FiltaQuilla saves PDF attachment → systemd path watcher fires → Python script extracts text, fetches sermon notes, calls Claude API → `.docx` email draft saved alongside the bulletin.
+**Pipeline:** Email received → FiltaQuilla saves PDF attachment → systemd path watcher fires → Python script extracts text, fetches sermon notes, calls Claude API → final date check → `.docx` email draft saved alongside the bulletin.
 
 ---
 
@@ -111,6 +111,22 @@ Set in `~/.config/pcc-bulletin/env`:
 | `PCC_STATE_DIR` | `~/.local/state/pcc-bulletin` | Remembers failed bulletins so the watcher doesn't retry in a loop |
 
 ---
+
+## Dates and Day Names
+
+Claude copies dates well but often gets the day of the week wrong, so day names never depend on it:
+
+1. **Before writing**, the prompt gets a *date reference*: every date in the bulletin with its real day name, worked out by a calendar (January dates in a December bulletin count as next year). Claude is told to copy day names from it and never work one out.
+2. **Final pass, before the `.docx` is written** (`review_dates` in `processor.py`):
+   - Any date in the draft that appears nowhere in the bulletin goes back to Claude once, with the bulletin, to be replaced by the bulletin's date for that event. If that call fails or breaks the events table, the draft is kept.
+   - Every day name next to a date ("Sun, Dec 21", "Sunday, December 21", "December 21 (Sunday)") is set from the calendar, keeping the full or short form.
+   - The "Looking ahead..." rows are put in date order, "Now through ..." rows first.
+
+Each corrected day name is logged, and any date that still doesn't match the bulletin is logged as a warning to check by hand:
+
+```bash
+journalctl --user -u pcc-bulletin.service -n 50 | grep -i "date\|day name"
+```
 
 ## When the Claude API Fails
 
