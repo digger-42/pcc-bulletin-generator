@@ -177,3 +177,10 @@ def test_sort_date_rows_orders_by_date_with_ongoing_first():
 def test_sort_date_rows_puts_undated_rows_last():
     text = "DATE_ROW: TBD | Coming soon\nDATE_ROW: B | Sun, Jan 10"
     assert sort_date_rows(text, SUNDAY) == "DATE_ROW: B | Sun, Jan 10\nDATE_ROW: TBD | Coming soon"
+
+
+def test_impossible_dates_are_skipped_everywhere():
+    assert resolve_date("Feb", "30", "2027", SUNDAY) is None
+    assert dates_in("Feb 30 and Dec 21", SUNDAY) == [date(2026, 12, 21)]
+    assert fix_day_names("Mon, Feb 30", SUNDAY) == ("Mon, Feb 30", [])
+    assert sunday_from_text("Feb 30, 2027 then December 20, 2026") == SUNDAY
